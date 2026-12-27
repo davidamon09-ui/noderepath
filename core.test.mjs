@@ -91,5 +91,37 @@ test('multiple occurrences, independent changes and minimal report', () => {
 test('JSON escaping, non-ASCII and object widgets', () => {
   const s = ui([{ type: 'CLIPLoader', widgets_values: { clip_name: 'T.pt' } }]);
   const d = inspect(s, inventory(['text_encoders/Äß/T.pt']));
-  assert.equal(JSON.parse(patch(d, [d.refs[0].match])).nodes[0].widgets_values.clip_name, 'Äß/T.pt');
+  assert.equal(
+    JSON.parse(patch(d, [d.refs[0].match])).nodes[0].widgets_values.clip_name,
+    'Äß/T.pt',
+  );
+});
+import { matchingRows, remember, lookup } from './choices.mjs';
+const amb = inspect(raw, inventory(['loras/F/a.safetensors', 'loras/G/a.safetensors'])).refs[0];
+const entries = Array.from({ length: 20 }, (_, i) => ({
+  r: amb,
+  id: 'a' + i,
+  value: i ? '' : amb.options[1],
+}));
+test('one choice offers exactly the other 19, protecting exceptions and explicit skips', () => {
+  assert.equal(matchingRows(entries, {}, {}, entries[0]).length, 19);
+  assert.equal(matchingRows(entries, { a3: '', a5: amb.options[0] }, {}, entries[0]).length, 17);
+});
+test('saved choices require same category, old path and complete set of candidates', () => {
+  const saved = remember({}, entries[0]);
+  const other = [
+    { group: 'vae' },
+    { v: 'else/a.safetensors' },
+    { options: amb.options.slice(1) },
+  ].map((p, i) => ({ r: { ...amb, ...p }, id: 'x' + i }));
+  const rows = matchingRows([...entries, ...other], {}, saved);
+  assert.equal(rows.length, 19);
+  assert.ok(rows.every((x) => x.value === amb.options[1]));
+  assert.throws(() => remember({}, { r: amb, value: 'alien' }));
+});
+test('online searches share the encoded stem only', () => {
+  for (const { url } of lookup('my private\\dir\\one & two.pt')) {
+    assert.equal(new URL(url).searchParams.values().next().value, 'one & two');
+    assert.ok(!url.includes('private'));
+  }
 });

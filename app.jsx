@@ -9,6 +9,7 @@ import {
   ChevronDownIcon,
 } from '@radix-ui/react-icons';
 import {
+  Modal,
   mount,
   Frame,
   Pick,
@@ -24,6 +25,17 @@ import {
   useTask,
 } from './ui.jsx';
 import { types, inventory, inspect, patch, report } from './core.mjs';
+import { matchingRows, lookup, remember, choiceKey } from './choices.mjs';
+const storeKey = 'noderepath.mappings.v1';
+const bridge = window.frameElement?.nodeRepath;
+function getSaved() {
+  try {
+    const obj = JSON.parse(localStorage.getItem(storeKey));
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
 const seedPaths = [
   'diffusion_models/Wan/wan-t2v.safetensors',
   'loras/Cinematic/dusk.safetensors',
@@ -39,6 +51,7 @@ const seedDocs = [
         nodes: [
           { id: 12, type: 'UNETLoader', widgets_values: ['old/wan-t2v.safetensors', 'default'] },
           { id: 14, type: 'LoraLoader', widgets_values: ['dusk.safetensors', 0.8, 1] },
+          { id: 18, type: 'LoraLoaderModelOnly', widgets_values: ['dusk.safetensors', 0.3] },
           { id: 20, type: 'VAELoader', widgets_values: ['wan_vae.safetensors'] },
           { id: 22, type: 'CLIPLoader', widgets_values: ['umt5.safetensors', 'wan', 'default'] },
           { id: 26, type: 'UpscaleModelLoader', widgets_values: ['detail-x2.pth'] },
@@ -54,8 +67,20 @@ const seedDocs = [
 ];
 const status = { ok: 'Found', fix: 'Suggested', choose: 'Ambiguous', missing: 'Missing' };
 function App() {
-  const [work, setWork] = useState(seedDocs),
-    [paths, setPaths] = useState(seedPaths),
+  const [saved, saveMap] = useState(getSaved),
+    [review, preview] = useState(null),
+    [undo, undoable] = useState(null),
+    [last, setLast] = useState('');
+  function persist(data) {
+    task.run(() => {
+      localStorage.setItem(storeKey, JSON.stringify(data));
+      saveMap(data);
+    });
+  }
+  const [work, setWork] = useState(
+      bridge ? [{ name: 'Active ComfyUI graph.json', raw: bridge.raw }] : seedDocs,
+    ),
+    [paths, setPaths] = useState(bridge?.paths ?? seedPaths),
     [sep, platform] = useState('/');
   const [edits, setEdits] = useState({}),
     [filter, show] = useState('all'),
@@ -75,12 +100,25 @@ function App() {
   const all = docs.flatMap((d, i) =>
     d.refs.map((r, j) => ({ r, i, j, id: i + ':' + j, value: choices[i][j] })),
   );
+  const source = all.find((x) => x.id === last);
+  const similar = source ? matchingRows(all, edits, {}, source) : [];
+  const recalled = matchingRows(all, edits, saved);
+  function bulk() {
+    undoable(edits);
+    setEdits({ ...edits, ...Object.fromEntries(review.map(({ id, value }) => [id, value])) });
+    preview(null);
+    show('changes');
+    set(0);
+  }
   const skipped = docs.flatMap((d) => d.skipped.map((s) => ({ ...s, name: d.name })));
   const changed = all.filter((h) => h.value),
     open = all.filter((h) => h.r.state !== 'ok' && !h.value);
   const shown = filter === 'all' ? all : filter === 'open' ? open : changed;
   function refresh() {
     setEdits({});
+    undoable(null);
+    setLast('');
+    preview(null);
     show('all');
     set(0);
   }
@@ -93,6 +131,8 @@ function App() {
     setDraft('');
   }
   function select(id, path) {
+    undoable(null);
+    setLast(path ? id : '');
     setEdits({ ...edits, [id]: path });
     if (filter !== 'all') set(0);
   }
@@ -165,6 +205,34 @@ function App() {
             <FileTextIcon />
             Download report
           </button>
+          {bridge && work[0]?.raw === bridge.raw && (
+            <button
+              className="btn"
+              disabled={!changed.length || task.busy}
+              onClick={() =>
+                task.run(() =>
+                  bridge.apply(
+                    changed.map(({ r, value }) => ({
+                      id: r.id,
+                      input: r.input,
+                      from: r.v,
+                      to: value,
+                    })),
+                    (raw) => {
+                      const check = inspect(raw, bank, sep);
+                      return changed.every(({ r, value }) =>
+                        check.refs.some(
+                          (item) => item.id === r.id && item.input === r.input && item.v === value,
+                        ),
+                      );
+                    },
+                  ),
+                )
+              }
+            >
+              Apply to ComfyUI
+            </button>
+          )}
           <Download disabled={!changed.length} click={output}>
             Download {docs.length > 1 ? 'ZIP' : 'JSON'}
           </Download>
@@ -174,22 +242,28 @@ function App() {
         <>
           <ol className="list-decimal space-y-3 pl-5">
             <li>
-              Choose up to 100 UI or API JSON files. The sample is a small set of nodes for testing path
-              selection.
+              Choose up to 100 UI or API JSON files. The sample is a small set of nodes for testing
+              path selection.
             </li>
             <li>
               Choose the complete models folder, or enter one relative path per line, such as
-              checkpoints/Film/base.safetensors. Only file names and paths are read from this folder.
+              checkpoints/Film/base.safetensors. Only file names and paths are read from this
+              folder.
             </li>
             <li>
               Select the target system. Review files with matching names in the same model category.
               Choose between duplicate names manually. Names alone cannot confirm the exact weights.
             </li>
             <li>
-              Download updated copies of all selected workflows. Unresolved fields stay unchanged. The
-              copies may still contain private prompts and credentials.
+              Download updated copies of all selected workflows. Unresolved fields stay unchanged.
+              The copies may still contain private prompts and credentials.
             </li>
           </ol>
+          <p>
+            Choose one duplicate and preview all identical references. Saved mappings stay in this
+            browser until cleared. For a missing model, you can send its filename stem to an
+            external search site.
+          </p>
           <details className="text-sm">
             <summary>{types.length} supported node types</summary>
             <p className="mono pt-3">{types.join(', ')}</p>
@@ -216,7 +290,8 @@ function App() {
             <span className="chip wash">{bank.size} paths</span>
           </div>
           <p className="text-sm muted">
-            Only relative paths in <code>models</code> are compared. Model weights stay on your device.
+            Only relative paths in <code>models</code> are compared. Model weights stay on your
+            device.
           </p>
           <Pick
             folder
@@ -267,7 +342,10 @@ function App() {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
               />
-              <button className="btn" onClick={() => task.run(() => importPaths(draft.split(/\r?\n/)))}>
+              <button
+                className="btn"
+                onClick={() => task.run(() => importPaths(draft.split(/\r?\n/)))}
+              >
                 Use path list
               </button>
             </div>
@@ -292,13 +370,35 @@ function App() {
             <p className="muted text-[13px]">Switching systems resets your selections.</p>
           </div>
         </section>
+        <section className="panel pads text-sm space-y-3">
+          <div className="spread">
+            <h2>Saved paths</h2>
+            <span className="chip wash">{Object.keys(saved).length}</span>
+          </div>
+          <p className="muted">
+            Remember a choice beside a duplicate. Saved paths stay in this browser. Review matches
+            before applying them.
+          </p>
+          {!!recalled.length && (
+            <button className="btn" onClick={() => preview(recalled)}>
+              Review saved matches ({recalled.length})
+            </button>
+          )}
+          {!!Object.keys(saved).length && (
+            <button className="link" onClick={() => persist({})}>
+              Clear saved paths
+            </button>
+          )}
+        </section>
       </aside>
       <section className="panel overflow-hidden">
         <div className="pads space-y-4">
           <div className="spread">
             <h2>Path review</h2>
             <div className="line text-sm muted">
-              {docs.length === 1 ? docs[0].name + ' · ' + docs[0].format : docs.length + ' Workflows'}
+              {docs.length === 1
+                ? docs[0].name + ' · ' + docs[0].format
+                : docs.length + ' Workflows'}
             </div>
           </div>
           <div className="spread">
@@ -320,7 +420,9 @@ function App() {
               onClick={() => {
                 const settings = { ...edits },
                   clear = all.some((h) => h.r.state === 'fix' && h.value);
-                for (const h of all) if (h.r.state === 'fix') settings[h.id] = clear ? '' : h.r.match;
+                for (const h of all)
+                  if (h.r.state === 'fix') settings[h.id] = clear ? '' : h.r.match;
+                undoable(null);
                 setEdits(settings);
                 set(0);
               }}
@@ -330,6 +432,51 @@ function App() {
                 : 'Accept suggestions'}
             </button>
           </div>
+          {!!similar.length && (
+            <div className="wash rounded-xl p-3 space-y-2 text-sm">
+              <div className="mono">
+                {source.r.v} → {source.value}
+              </div>
+              <button className="btn" onClick={() => preview(similar)}>
+                Review {similar.length} identical{' '}
+                {similar.length === 1 ? 'reference' : 'references'}
+              </button>
+            </div>
+          )}
+          {undo && (
+            <div className="line">
+              <button
+                className="link"
+                onClick={() => {
+                  setEdits(undo);
+                  undoable(null);
+                  show('all');
+                  set(0);
+                }}
+              >
+                Undo batch
+              </button>
+            </div>
+          )}
+          {review && (
+            <Modal title="Review path changes" close={() => preview(null)}>
+              <div className="max-h-72 overflow-auto divide-y">
+                {review.map(({ r, id, i, value }) => (
+                  <div key={id} className="py-2 text-sm">
+                    <b>
+                      {docs[i].name} · #{r.id}
+                    </b>
+                    <div className="mono">
+                      {r.v} → {value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <button className="btn primary" onClick={bulk}>
+                Apply {review.length} {review.length === 1 ? 'change' : 'changes'}
+              </button>
+            </Modal>
+          )}
           {!bank.size && <p className="msg">Choose your “models” folder or paste an inventory.</p>}
           {bank.size > 0 && !!open.length && (
             <p className="text-[13px] muted">
@@ -347,7 +494,9 @@ function App() {
                   <span className="muted">{r.group}</span>
                   {docs.length > 1 && <span className="chip chipgray">{docs[i].name}</span>}
                 </div>
-                <span className={'chip ' + (value ? 'wash' : r.state === 'ok' ? 'chipgray' : 'warn')}>
+                <span
+                  className={'chip ' + (value ? 'wash' : r.state === 'ok' ? 'chipgray' : 'warn')}
+                >
                   {r.state === 'ok' || value ? <CheckCircledIcon /> : null}
                   {value ? 'Selected' : status[r.state]}
                 </span>
@@ -378,6 +527,46 @@ function App() {
                     <option key={p}>{p}</option>
                   ))}
                 </select>
+              )}
+              {r.state === 'choose' && value && (
+                <div className="spread">
+                  <button
+                    className="link"
+                    disabled={saved[choiceKey(r)] === value.replaceAll('\\', '/')}
+                    onClick={() => persist(remember(saved, { r, value }))}
+                  >
+                    {saved[choiceKey(r)] === value.replaceAll('\\', '/')
+                      ? 'Saved in this browser'
+                      : 'Remember this choice'}
+                  </button>
+                  {last === id && !!similar.length && (
+                    <button className="link" onClick={() => preview(similar)}>
+                      Review batch ({similar.length})
+                    </button>
+                  )}
+                </div>
+              )}
+              {r.state === 'missing' && (
+                <details className="text-sm">
+                  <summary>Find model online</summary>
+                  <p className="muted py-2">
+                    Opening a search shares only the filename without folders or extension as the
+                    query. Verify the publisher and version before using a model.
+                  </p>
+                  <div className="line">
+                    {lookup(r.v).map(({ site, url }) => (
+                      <a
+                        key={site}
+                        href={url}
+                        rel="noreferrer noopener"
+                        target="_blank"
+                        className="link"
+                      >
+                        Search {site} ↗
+                      </a>
+                    ))}
+                  </div>
+                </details>
               )}
             </div>
           ))}

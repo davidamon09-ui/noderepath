@@ -50,8 +50,8 @@ const notices = [
 ].join('\n\n');
 const html =
   '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; media-src blob:; base-uri 'none'; form-action 'none'\">" +
-  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
+  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; object-src 'none'; media-src blob:; base-uri 'none'; form-action 'none'\">" +
+  '<meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' +
   name +
   '</title><style>' +
   css +
@@ -65,6 +65,7 @@ const html =
   js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script') +
   '</script></body></html>';
 fs.writeFileSync('release/' + name + '.html', html);
+fs.writeFileSync('release/index.html', html);
 const dest = 'release/skills/' + dir;
 fs.mkdirSync(dest + '/scripts', { recursive: true });
 fs.copyFileSync('skill.md.txt', dest + '/SKILL.md');
@@ -91,4 +92,16 @@ for (const file of ['scripts/run.cjs', 'SKILL.md', 'LICENSE']) {
 fs.writeFileSync(
   'release/' + name + '-Skill.zip',
   zipSync(archive, { level: 9, mtime: new Date(2026, 11, 26, 12) }),
+);
+fs.writeFileSync(
+  'release/NodeRepath-ComfyUI.zip',
+  zipSync(
+    {
+      'NodeRepath/__init__.py': fs.readFileSync('comfy_init.py'),
+      'NodeRepath/web/noderepath.js': fs.readFileSync('comfy.js'),
+      'NodeRepath/web/NodeRepath.html': fs.readFileSync('release/NodeRepath.html'),
+      'NodeRepath/LICENSE': fs.readFileSync('LICENSE'),
+    },
+    { level: 9, mtime: new Date(2026, 11, 26, 12) },
+  ),
 );

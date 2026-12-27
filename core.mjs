@@ -76,7 +76,8 @@ export function inventory(lines) {
 // Build a path→source span map in parallel with JSON.parse. Patch only string tokens.
 // Re-serializing the whole graph would round large seeds and lose formatting.
 function sourceMap(raw) {
-  if (typeof raw !== 'string' || raw.length > 12_000_000) throw Error('Choose JSON files up to 12 MB.');
+  if (typeof raw !== 'string' || raw.length > 12_000_000)
+    throw Error('Choose JSON files up to 12 MB.');
   const bom = raw.startsWith('\uFEFF') ? 1 : 0;
   const data = JSON.parse(raw.slice(bom));
   const spans = new Map();
@@ -151,8 +152,13 @@ export function inspect(raw, bank, separator = '/') {
         .sort()
         .map((p) => p.replaceAll('/', separator));
       const canonical = clean(v).replaceAll('/', separator);
-      const match = options.includes(canonical) ? canonical : options.length === 1 ? options[0] : null;
-      const state = match === v ? 'ok' : match !== null ? 'fix' : options.length ? 'choose' : 'missing';
+      const match = options.includes(canonical)
+        ? canonical
+        : options.length === 1
+          ? options[0]
+          : null;
+      const state =
+        match === v ? 'ok' : match !== null ? 'fix' : options.length ? 'choose' : 'missing';
       refs.push({ id, type, input, group, v, options, state, match, span });
     }
   }
@@ -184,7 +190,11 @@ export function patch(doc, choices) {
     const dest = choices[i];
     if (!dest || dest === ref.v) return;
     const [from, to] = ref.span;
-    if (!ref.options.includes(dest) || !valid(dest) || JSON.parse(doc.raw.slice(from, to)) !== ref.v)
+    if (
+      !ref.options.includes(dest) ||
+      !valid(dest) ||
+      JSON.parse(doc.raw.slice(from, to)) !== ref.v
+    )
       throw Error('Invalid path selection.');
     replacements.push({ from, to, dest });
   });
